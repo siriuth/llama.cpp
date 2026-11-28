@@ -461,10 +461,10 @@ static void ggml_check_sycl() try {
 
         g_ggml_sycl_debug = ggml_sycl_get_env("GGML_SYCL_DEBUG", 0);
         g_ggml_sycl_dev_debug = ggml_sycl_get_env("GGML_SYCL_DEV_DEBUG", 0);
+        g_ggml_sycl_fa_tile_debug = ggml_sycl_get_env("GGML_SYCL_FA_TILE_DEBUG", 0);
         //g_ggml_sycl_disable_optimize = ggml_sycl_get_env("GGML_SYCL_DISABLE_OPT", 0);
         //g_ggml_sycl_disable_graph = ggml_sycl_get_env("GGML_SYCL_DISABLE_GRAPH", 1);
         //g_ggml_sycl_disable_dnn = ggml_sycl_get_env("GGML_SYCL_DISABLE_DNN", 0);
-        g_ggml_sycl_fa_tile_debug = ggml_sycl_get_env("GGML_SYCL_FA_TILE_DEBUG", 0);
         g_ggml_sycl_enable_optimize = ggml_sycl_get_env("GGML_SYCL_ENABLE_OPT", 1);
         g_ggml_sycl_enable_graph = ggml_sycl_get_env("GGML_SYCL_ENABLE_GRAPH", 0);
         g_ggml_sycl_enable_dnn = ggml_sycl_get_env("GGML_SYCL_ENABLE_DNN", 1);
@@ -2629,22 +2629,22 @@ k_argsort_f32_i32(const float *x, int *dst, const int ncols, int ncols_pad,
     }
 }
 
-static void diag_mask_inf_f32(const float * x, float * dst, const int ncols, const int rows_per_channel, const int n_past,
-                              const sycl::nd_item<3> &item_ct1) {
-    const int col = item_ct1.get_local_range(1) * item_ct1.get_group(1) +
-                    item_ct1.get_local_id(1);
-    const int row = item_ct1.get_local_range(2) * item_ct1.get_group(2) +
-                    item_ct1.get_local_id(2);
-
-    if (col >= ncols) {
-        return;
-    }
-
-    const int i = row*ncols + col;
-    //dst[i] = col > (n_past + row % rows_per_channel) ? -INFINITY : x[i];
-    //dst[i] = x[i] - (col > n_past + row % rows_per_channel) * INT_MAX; // equivalent within rounding error but slightly faster on GPU
-    dst[i] = x[i] - (col > n_past + row % rows_per_channel) * FLT_MAX;
-}
+//static void diag_mask_inf_f32(const float * x, float * dst, const int ncols, const int rows_per_channel, const int n_past,
+//                              const sycl::nd_item<3> &item_ct1) {
+//    const int col = item_ct1.get_local_range(1) * item_ct1.get_group(1) +
+//                    item_ct1.get_local_id(1);
+//    const int row = item_ct1.get_local_range(2) * item_ct1.get_group(2) +
+//                    item_ct1.get_local_id(2);
+//
+//    if (col >= ncols) {
+//        return;
+//    }
+//
+//    const int i = row*ncols + col;
+//    //dst[i] = col > (n_past + row % rows_per_channel) ? -INFINITY : x[i];
+//    //dst[i] = x[i] - (col > n_past + row % rows_per_channel) * INT_MAX; // equivalent within rounding error but slightly faster on GPU
+//    dst[i] = x[i] - (col > n_past + row % rows_per_channel) * FLT_MAX;
+//}
 
 
 static void scale_f32_one(const float * x, float * dst, const float scale, const float bias,
@@ -2668,30 +2668,30 @@ static void scale_f32_one(const float * x, float * dst, const float scale, const
 //    dst[item_ct1.get_global_id(0) + offset] = scale * x[item_ct1.get_global_id(0) + offset] + bias;
 //}
 
-#define SYCL_SCAN_UNROLL 4
-
-//#pragma optimize("", on)
-static void scale_f32_eight(const float * x, float * dst, const float scale, const float bias,
-                      const int k,
-                      const int offset,
-                      const sycl::nd_item<1> &item_ct1) {
-    int idx = item_ct1.get_global_id(0) + offset;
-    if (idx >= k) {
-        return;
-    }
-    idx*=SYCL_SCAN_UNROLL;
-    auto *dstp = &dst[idx];
-    auto *src0p = &x[idx];
+//#define SYCL_SCAN_UNROLL 4
+//
+////#pragma optimize("", on)
+//static void scale_f32_eight(const float * x, float * dst, const float scale, const float bias,
+//                      const int k,
+//                      const int offset,
+//                      const sycl::nd_item<1> &item_ct1) {
+//    int idx = item_ct1.get_global_id(0) + offset;
+//    if (idx >= k) {
+//        return;
+//    }
+//    idx*=SYCL_SCAN_UNROLL;
+//    auto *dstp = &dst[idx];
+//    auto *src0p = &x[idx];
+////#pragma unroll (SYCL_SCAN_UNROLL)
+////    for(int i=0; i<SYCL_SCAN_UNROLL; i++)
+////        dst[idx+i] = scale * x[idx+i] + bias;
 //#pragma unroll (SYCL_SCAN_UNROLL)
-//    for(int i=0; i<SYCL_SCAN_UNROLL; i++)
-//        dst[idx+i] = scale * x[idx+i] + bias;
-#pragma unroll (SYCL_SCAN_UNROLL)
-    for(int i=0; i<SYCL_SCAN_UNROLL; i++, dstp++, src0p++)
-        *dstp = scale * *src0p + bias;
-//#pragma unroll
-//    for(int i=(item_ct1.get_global_id(0) + offset)*8; i<((item_ct1.get_global_id(0) + offset)*8)+8; i++)
-//        dst[i] = scale * x[i] + bias;
-}
+//    for(int i=0; i<SYCL_SCAN_UNROLL; i++, dstp++, src0p++)
+//        *dstp = scale * *src0p + bias;
+////#pragma unroll
+////    for(int i=(item_ct1.get_global_id(0) + offset)*8; i<((item_ct1.get_global_id(0) + offset)*8)+8; i++)
+////        dst[i] = scale * x[i] + bias;
+//}
 
 //static void scale_f32_eight(const float * x, float * dst, const float scale, const float bias,
 //                      const int k,
@@ -2825,28 +2825,28 @@ static void scale_f32_sycl(const float *x, float *dst, const float scale, const 
     }
 */
 
-if(k%SYCL_SCAN_UNROLL == 0){
-
-    int world = k/SYCL_SCAN_UNROLL;
-    int local = SYCL_SCALE_WORK_GROUP_SIZE;
-    ggml_sycl_adjusted_looper(world, local, SYCL_SCALE_WORK_GROUP_NUM, stream,
-        [=](int adjusted_global, int adjusted_local, int offset){
-
-            auto e =
-                stream->parallel_for(sycl::nd_range<1>(adjusted_global, adjusted_local),
-                    [=](sycl::nd_item<1> item_ct1)
-                    [[sycl::reqd_sub_group_size(SYCL_SCALE_SUB_GROUP_SIZE)]]
-                    {
-                        scale_f32_eight(x, dst, scale, bias, k,
-                            offset,
-                            item_ct1);
-                    });
-
-            SyclQueueEventWatcher::getInstance().SetEvent(e);
-        }
-    );
-
-}else{
+//if(k%SYCL_SCAN_UNROLL == 0){
+//
+//    int world = k/SYCL_SCAN_UNROLL;
+//    int local = SYCL_SCALE_WORK_GROUP_SIZE;
+//    ggml_sycl_adjusted_looper(world, local, SYCL_SCALE_WORK_GROUP_NUM, stream,
+//        [=](int adjusted_global, int adjusted_local, int offset){
+//
+//            auto e =
+//                stream->parallel_for(sycl::nd_range<1>(adjusted_global, adjusted_local),
+//                    [=](sycl::nd_item<1> item_ct1)
+//                    [[sycl::reqd_sub_group_size(SYCL_SCALE_SUB_GROUP_SIZE)]]
+//                    {
+//                        scale_f32_eight(x, dst, scale, bias, k,
+//                            offset,
+//                            item_ct1);
+//                    });
+//
+//            SyclQueueEventWatcher::getInstance().SetEvent(e);
+//        }
+//    );
+//
+//}else{
 
     int world = k;
     int local = SYCL_SCALE_WORK_GROUP_SIZE;
@@ -2866,7 +2866,7 @@ if(k%SYCL_SCAN_UNROLL == 0){
             SyclQueueEventWatcher::getInstance().SetEvent(e);
         }
     );
-}
+//}
 
 }
 
@@ -2988,7 +2988,6 @@ static void argsort_f32_i32_sycl(const float *x, int *dst, const int ncols,
    GGML_SYCL_DEBUG("[SYCL] %s ncols:%d nrows:%d\n", __func__, ncols, nrows);
     // bitonic sort requires ncols to be power of 2
     const int ncols_pad = next_power_of_2(ncols);
-
     const size_t shared_mem = (size_t) ncols_pad * sizeof(int);
     const size_t smpbo = ggml_sycl_info().devices[device].smpbo;
 
