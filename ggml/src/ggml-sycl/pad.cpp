@@ -12,6 +12,9 @@
 
 //#include "common.hpp"
 #include "pad.hpp"
+#include "siriuth.hpp"
+
+#define SYCL_PAD_SUB_GROUP_SIZE 16
 
 static void pad_f32(const float * src, size_t s00, size_t s01, size_t s02, size_t s03,
                     float * dst,
@@ -51,15 +54,21 @@ static void pad_f32_sycl(const float * src, size_t s00, size_t s01, size_t s02, 
                          const int lp2, const int rp2, const int lp3, const int rp3,
                          const int ne0, const int ne1, const int ne2, const int ne3,
                          dpct::queue_ptr stream) {
+    GGML_SYCL_DEBUG("[SYCL] %s\n", __func__);
     int num_blocks = (ne0 + SYCL_PAD_BLOCK_SIZE - 1) / SYCL_PAD_BLOCK_SIZE;
     sycl::range<3> grid(ne2 * ne3, ne1, num_blocks);
-    stream->parallel_for(
-        sycl::nd_range<3>(grid * sycl::range<3>(1, 1, SYCL_PAD_BLOCK_SIZE),
-                          sycl::range<3>(1, 1, SYCL_PAD_BLOCK_SIZE)),
-        [=](sycl::nd_item<3> item_ct1) {
-            pad_f32(src, s00, s01, s02, s03, dst, lp0, rp0, lp1, rp1, lp2, rp2, lp3, rp3,
-                    ne0, ne1, ne2, ne3, item_ct1);
-        });
+    SyclQueueEventWatcher::getInstance().WaitForSubmit();
+    auto e =
+        stream->parallel_for(
+            sycl::nd_range<3>(grid * sycl::range<3>(1, 1, SYCL_PAD_BLOCK_SIZE),
+                              sycl::range<3>(1, 1, SYCL_PAD_BLOCK_SIZE)),
+            [=](sycl::nd_item<3> item_ct1)
+            [[sycl::reqd_sub_group_size(SYCL_PAD_SUB_GROUP_SIZE)]]
+            {
+                pad_f32(src, s00, s01, s02, s03, dst, lp0, rp0, lp1, rp1, lp2, rp2, lp3, rp3,
+                        ne0, ne1, ne2, ne3, item_ct1);
+            });
+    SyclQueueEventWatcher::getInstance().SetEvent(e);
 }
 
 void ggml_sycl_op_pad(ggml_backend_sycl_context & ctx, ggml_tensor * dst) {
